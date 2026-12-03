@@ -26,7 +26,7 @@ See [docs/FEATURE_EVALUATION.md](docs/FEATURE_EVALUATION.md) for a feature-by-fe
 
 - **Frontend:** React 19 + Vite, Markdown answers, light/dark themes
 - **Backend:** FastAPI (async) + Uvicorn
-- **LLM:** Groq API (Llama 3.1 8B), used for generation, query rewriting and judging
+- **LLM:** Groq API (`openai/gpt-oss-20b`), used for generation, query rewriting and judging
 - **Embeddings:** `BAAI/bge-small-en-v1.5`, runs locally
 - **Vector store:** FAISS
 - **Tests/CI:** pytest (offline, no API key needed) + GitHub Actions
@@ -113,7 +113,7 @@ The suite covers query rewriting, relevance filtering, context packing, judge pa
 | Variable | Default | Meaning |
 |---|---|---|
 | `EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | Rebuild the index after changing it |
-| `MIN_RETRIEVAL_SCORE` | `0.45` | Cosine score below which chunks are dropped. Tune this on your data. |
+| `MIN_RETRIEVAL_SCORE` | `0.58` | Cosine score below which chunks are dropped. Calibrated for BGE-small on this knowledge base; recheck it if you change the data. |
 | `JUDGE_ENABLED` | `true` | Turns the LLM-as-a-Judge step on or off |
 | `JUDGE_THRESHOLD` | `0.60` | Minimum of grounding and relevance needed to pass |
 | `MAX_RETRIES` | `2` | Regenerations after a failed judgment |

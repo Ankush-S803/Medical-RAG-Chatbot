@@ -148,6 +148,14 @@ def _text(message: Any) -> str:
     return getattr(message, "content", message if isinstance(message, str) else str(message)).strip()
 
 
+_CITE_RE = re.compile(r"[【\[]\s*(\d{1,2})\s*[】\]]")
+
+
+def normalize_citations(text: str) -> str:
+    """Some models cite as 【1】 or [ 1 ]; the UI expects [1]."""
+    return _CITE_RE.sub(r"[\1]", text)
+
+
 def format_history(history: list[dict[str, str]], max_turns: int = config.MAX_HISTORY_TURNS) -> str:
     recent = history[-max_turns * 2 :] if max_turns > 0 else []
     lines = []
@@ -317,7 +325,7 @@ class RAGPipeline:
             messages = ANSWER_PROMPT.format_messages(
                 context=context, history=history_text, question=question, feedback=feedback
             )
-            answer = _text(await self.llm.ainvoke(messages))
+            answer = normalize_citations(_text(await self.llm.ainvoke(messages)))
             gen_ms += (time.perf_counter() - g0) * 1000
 
             if not self.judge_enabled:
