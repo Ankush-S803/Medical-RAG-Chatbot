@@ -1,0 +1,9 @@
+# Enough to run the test suite offline (no model downloads, no API key).
+fastapi
+httpx
+pytest
+python-dotenv
+langchain-core
+langchain-community
+langchain-text-splitters
+faiss-cpu
