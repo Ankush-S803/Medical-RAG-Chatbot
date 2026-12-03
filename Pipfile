@@ -13,12 +13,15 @@ langchain-text-splitters = "*"
 sentence-transformers = "*"
 fastapi = "*"
 uvicorn = "*"
-langchain-openai = "*"
+langchain-groq = "*"
+langchain-core = "*"
 python-dotenv = "*"
 langchain = "*"
 langchain-community = "*"
 
 [dev-packages]
+pytest = "*"
+httpx = "*"
 
 [requires]
 python_version = "3.13"

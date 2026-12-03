@@ -1,146 +1,184 @@
-import os
-import warnings
 import logging
+import os
+import statistics
+import time
+import warnings
+from collections import deque
+from contextlib import asynccontextmanager
+from typing import Literal
 
 warnings.filterwarnings("ignore")
 logging.getLogger("pypdf").setLevel(logging.ERROR)
 
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Request  # noqa: E402
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from pydantic import BaseModel, Field  # noqa: E402
 
-from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_community.vectorstores import FAISS
-from langchain_groq import ChatGroq
-from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.output_parsers import StrOutputParser
-from langchain_core.runnables import RunnablePassthrough
+import config  # noqa: E402
+from pipeline import PipelineResult, RAGPipeline  # noqa: E402
 
-# ── Load environment ──────────────────────────────────────────────
-load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
-
-GROQ_API_KEY = os.getenv("GROQ_API_KEY")
-if not GROQ_API_KEY or GROQ_API_KEY == "your-groq-api-key-here":
-    raise RuntimeError(
-        "Please set your Groq API key in backend/.env\n"
-        "   GROQ_API_KEY=gsk_..."
-    )
-
-DB_FAISS_PATH = os.path.join(os.path.dirname(__file__), "..", "vectorstore", "db_faiss")
-
-# ── Load FAISS vector store ───────────────────────────────────────
-print("Loading embedding model...")
-embedding_model = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
-
-print("Loading FAISS vector store...")
-if not os.path.exists(DB_FAISS_PATH):
-    raise RuntimeError(
-        f"FAISS vector store not found at {DB_FAISS_PATH}\n"
-        "   Run create_memory_for_llm.py first to build it."
-    )
-
-db = FAISS.load_local(DB_FAISS_PATH, embedding_model, allow_dangerous_deserialization=True)
-retriever = db.as_retriever(search_kwargs={"k": 4})
-print("FAISS vector store loaded successfully!")
-
-# ── Medical prompt template ───────────────────────────────────────
-MEDICAL_PROMPT = ChatPromptTemplate.from_template(
-    """You are MediBot, a knowledgeable medical assistant. Use the following pieces of medical reference material to answer the user's question accurately and helpfully.
-
-If the context contains relevant information, provide a thorough answer based on it. If the context doesn't contain enough information to fully answer the question, say so honestly and provide what information you can from the context.
-
-Always remind users to consult a healthcare professional for personal medical advice.
-
-Context from medical references:
-{context}
-
-Patient's Question: {question}
-
-MediBot's Response:"""
-)
-
-# ── Build RAG chain ───────────────────────────────────────────────
-llm = ChatGroq(
-    model="llama-3.1-8b-instant",
-    temperature=0.3,
-    api_key=GROQ_API_KEY,
-)
+log = logging.getLogger("medibot")
 
 
-def format_docs(docs):
-    return "\n\n".join(doc.page_content for doc in docs)
+def build_pipeline() -> tuple[RAGPipeline, dict]:
+    from langchain_groq import ChatGroq
+
+    from vectorstore import get_embedding_model, load_index, make_search_fn
+
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key or not api_key.startswith("gsk_"):
+        raise RuntimeError("Set GROQ_API_KEY=gsk_... in backend/.env (free key: https://console.groq.com)")
+
+    print(f"Loading embedding model {config.EMBEDDING_MODEL} ...")
+    embeddings = get_embedding_model()
+    print("Loading FAISS vector store ...")
+    db, meta = load_index(config.DB_FAISS_PATH, embeddings)
+    print(f"Index ready: {meta.get('chunks', '?')} chunks")
+
+    llm = ChatGroq(model=config.LLM_MODEL, temperature=0.2, api_key=api_key, max_retries=2)
+    judge = ChatGroq(model=config.JUDGE_MODEL, temperature=0.0, api_key=api_key, max_retries=2)
+    return RAGPipeline(llm=llm, search=make_search_fn(db), judge_llm=judge), meta
 
 
-rag_chain = (
-    {"context": retriever | format_docs, "question": RunnablePassthrough()}
-    | MEDICAL_PROMPT
-    | llm
-    | StrOutputParser()
-)
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Tests set app.state.pipeline before startup to inject fakes.
+    if getattr(app.state, "pipeline", None) is None:
+        app.state.pipeline, app.state.index_meta = build_pipeline()
+    app.state.latencies = deque(maxlen=500)
+    app.state.stats = {"requests": 0, "grounded": 0, "refused": 0, "retried": 0, "context_saved_chars": 0}
+    yield
 
-# ── FastAPI app ───────────────────────────────────────────────────
-app = FastAPI(title="MediBot RAG API", version="1.0.0")
+
+app = FastAPI(title="MediBot RAG API", version="2.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=os.getenv("CORS_ORIGINS", "*").split(","),
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
 
+# ── Schemas ───────────────────────────────────────────────────────
+class Turn(BaseModel):
+    role: Literal["user", "bot", "assistant"]
+    content: str = Field(max_length=8000)
+
+
 class ChatRequest(BaseModel):
-    question: str
+    question: str = Field(max_length=2000)
+    history: list[Turn] = Field(default_factory=list, max_length=40)
 
 
 class SourceDoc(BaseModel):
     content: str
-    page: int | None = None
+    score: float
+    section: str | None = None
     source: str | None = None
+
+
+class Evaluation(BaseModel):
+    grounded: bool
+    grounding: float | None = None
+    relevance: float | None = None
+    attempts: int
+    threshold: float
 
 
 class ChatResponse(BaseModel):
     answer: str
     sources: list[SourceDoc]
+    rewritten_query: str | None = None
+    evaluation: Evaluation
+    latency_ms: dict[str, float]
+    context_reduction: float | None = None
 
 
+def to_response(result: PipelineResult) -> ChatResponse:
+    reduction = None
+    if result.raw_context_chars:
+        reduction = round(1 - result.context_chars / result.raw_context_chars, 3)
+    return ChatResponse(
+        answer=result.answer,
+        sources=[
+            SourceDoc(
+                content=c.content if len(c.content) <= 600 else c.content[:600] + "…",
+                score=c.score,
+                section=c.section,
+                source=c.source,
+            )
+            for c in result.chunks
+        ],
+        rewritten_query=result.query if result.rewritten else None,
+        evaluation=Evaluation(
+            grounded=result.grounded,
+            grounding=result.verdict.grounding if result.verdict else None,
+            relevance=result.verdict.relevance if result.verdict else None,
+            attempts=result.attempts,
+            threshold=config.JUDGE_THRESHOLD,
+        ),
+        latency_ms=result.timings_ms,
+        context_reduction=reduction,
+    )
+
+
+# ── Routes ────────────────────────────────────────────────────────
 @app.get("/health")
-def health_check():
-    return {"status": "ok", "message": "MediBot is running"}
+def health_check(request: Request):
+    meta = getattr(request.app.state, "index_meta", {}) or {}
+    return {
+        "status": "ok",
+        "embedding_model": meta.get("embedding_model", config.EMBEDDING_MODEL),
+        "chunks": meta.get("chunks"),
+        "llm": config.LLM_MODEL,
+        "judge_enabled": config.JUDGE_ENABLED,
+    }
+
+
+@app.get("/metrics")
+def metrics(request: Request):
+    lat = list(request.app.state.latencies)
+    stats = request.app.state.stats
+
+    def pct(p: float) -> float | None:
+        if not lat:
+            return None
+        if len(lat) == 1:
+            return lat[0]
+        return round(statistics.quantiles(lat, n=100, method="inclusive")[int(p) - 1], 1)
+
+    return {
+        **stats,
+        "latency_ms": {"p50": pct(50), "p95": pct(95), "samples": len(lat)},
+    }
 
 
 @app.post("/chat", response_model=ChatResponse)
-async def chat(request: ChatRequest):
-    if not request.question.strip():
+async def chat(body: ChatRequest, request: Request):
+    question = body.question.strip()
+    if not question:
         raise HTTPException(status_code=400, detail="Question cannot be empty")
 
+    history = [{"role": "user" if t.role == "user" else "assistant", "content": t.content} for t in body.history]
+    t0 = time.perf_counter()
     try:
-        # Retrieve source documents
-        source_docs = retriever.invoke(request.question)
+        result = await request.app.state.pipeline.run(question, history)
+    except Exception as exc:  # surface a clean message to the UI, keep details in the log
+        log.exception("chat failed")
+        raise HTTPException(status_code=502, detail=f"The language model request failed: {type(exc).__name__}")
 
-        # Get answer from RAG chain
-        answer = rag_chain.invoke(request.question)
-
-        # Format sources
-        sources = []
-        for doc in source_docs:
-            sources.append(
-                SourceDoc(
-                    content=doc.page_content[:300] + "..." if len(doc.page_content) > 300 else doc.page_content,
-                    page=doc.metadata.get("page"),
-                    source=doc.metadata.get("source"),
-                )
-            )
-
-        return ChatResponse(answer=answer, sources=sources)
-
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error processing question: {str(e)}")
+    state = request.app.state
+    state.latencies.append((time.perf_counter() - t0) * 1000)
+    state.stats["requests"] += 1
+    state.stats["grounded"] += int(result.grounded)
+    state.stats["refused"] += int(not result.chunks)
+    state.stats["retried"] += int(result.attempts > 1)
+    state.stats["context_saved_chars"] += max(0, result.raw_context_chars - result.context_chars)
+    return to_response(result)
 
 
 if __name__ == "__main__":
     import uvicorn
-    print("Starting MediBot API server on http://localhost:8000")
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+
+    uvicorn.run("main:app", host="0.0.0.0", port=8000)

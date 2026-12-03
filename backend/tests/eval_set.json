@@ -1,0 +1,22 @@
+[
+  {"question": "What are the symptoms of type 1 diabetes?", "section": "Type 1 Diabetes"},
+  {"question": "What is the first medication for type 2 diabetes?", "section": "Type 2 Diabetes"},
+  {"question": "Who is at risk of gestational diabetes during pregnancy?", "section": "Gestational Diabetes"},
+  {"question": "What causes high blood pressure?", "section": "Hypertension"},
+  {"question": "How is iron deficiency anemia treated?", "section": "Anemia"},
+  {"question": "What triggers an asthma attack?", "section": "Asthma"},
+  {"question": "What is the difference between osteoarthritis and rheumatoid arthritis?", "section": "Arthritis"},
+  {"question": "How long does a common cold last?", "section": "Common Cold"},
+  {"question": "Should I get a flu vaccine every year?", "section": "Influenza"},
+  {"question": "What are the side effects of ibuprofen?", "section": "Ibuprofen"},
+  {"question": "What are common allergy symptoms like sneezing and itchy eyes?", "section": "Allergies"},
+  {"question": "What are migraine aura symptoms?", "section": "Migraine"},
+  {"question": "What are the symptoms of pneumonia?", "section": "Pneumonia"},
+  {"question": "What are signs of depression?", "section": "Depression"},
+  {"question": "What causes a urinary tract infection?", "section": "Urinary Tract Infection"},
+  {"question": "What is the difference between LDL and HDL cholesterol?", "section": "Cholesterol"},
+  {"question": "What helps with heartburn from acid reflux?", "section": "GERD"},
+  {"question": "What are the symptoms of hypothyroidism?", "section": "Thyroid"},
+  {"question": "How can I prevent osteoporosis and bone loss?", "section": "Osteoporosis"},
+  {"question": "What are the warning signs of a stroke?", "section": "Stroke"}
+]

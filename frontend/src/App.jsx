@@ -1,212 +1,255 @@
-import { useState, useRef, useEffect } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
+import {
+  askBackend,
+  fetchHealth,
+  historyFor,
+  loadConversations,
+  loadTheme,
+  newConversation,
+  newId,
+  saveConversations,
+  saveTheme,
+  titleFrom,
+} from './lib'
+import { Composer, Message, Sidebar, ThinkingIndicator, Welcome } from './components'
+import { MenuIcon, MoonIcon, SunIcon } from './icons'
 
-const SUGGESTIONS = [
-  { icon: '💊', text: 'What are the common side effects of ibuprofen?' },
-  { icon: '🩺', text: 'Explain the symptoms of Type 2 Diabetes' },
-  { icon: '🫀', text: 'What causes high blood pressure?' },
-  { icon: '🧬', text: 'What is anemia and how is it treated?' },
-]
+export default function App() {
+  const [conversations, setConversations] = useState(() => {
+    const saved = loadConversations()
+    return saved.length ? saved : [newConversation()]
+  })
+  const [activeId, setActiveId] = useState(() => conversations[0].id)
+  const [pending, setPending] = useState(null) // { convId, controller }
+  const [theme, setTheme] = useState(loadTheme)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [health, setHealth] = useState({ state: 'checking' })
+  const scrollRef = useRef(null)
+  const composerRef = useRef(null)
 
-function App() {
-  const [messages, setMessages] = useState([])
-  const [input, setInput] = useState('')
-  const [isLoading, setIsLoading] = useState(false)
-  const chatEndRef = useRef(null)
-  const inputRef = useRef(null)
+  const active = conversations.find((c) => c.id === activeId) || conversations[0]
+  const isLoading = pending?.convId === active.id
 
+  // ── Persistence & theme ─────────────────────────────────────
+  useEffect(() => saveConversations(conversations), [conversations])
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, isLoading])
+    document.documentElement.dataset.theme = theme
+    saveTheme(theme)
+  }, [theme])
 
-  const sendMessage = async (question) => {
-    const userQuestion = question || input.trim()
-    if (!userQuestion || isLoading) return
-
-    const userMsg = { role: 'user', content: userQuestion }
-    setMessages((prev) => [...prev, userMsg])
-    setInput('')
-    setIsLoading(true)
-
-    try {
-      const res = await fetch('http://localhost:8000/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: userQuestion }),
-      })
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}))
-        throw new Error(err.detail || `Server error (${res.status})`)
+  // ── Backend health polling ─────────────────────────────────
+  useEffect(() => {
+    let cancelled = false
+    const check = async () => {
+      try {
+        const info = await fetchHealth(AbortSignal.timeout?.(5000))
+        if (!cancelled) setHealth({ state: 'online', ...info })
+      } catch {
+        if (!cancelled) setHealth({ state: 'offline' })
       }
-
-      const data = await res.json()
-      const botMsg = {
-        role: 'bot',
-        content: data.answer,
-        sources: data.sources || [],
-      }
-      setMessages((prev) => [...prev, botMsg])
-    } catch (err) {
-      const errorMsg = {
-        role: 'bot',
-        content: `Sorry, I couldn't process your question. ${err.message}`,
-        isError: true,
-      }
-      setMessages((prev) => [...prev, errorMsg])
-    } finally {
-      setIsLoading(false)
-      inputRef.current?.focus()
     }
+    check()
+    const id = setInterval(check, 30000)
+    return () => {
+      cancelled = true
+      clearInterval(id)
+    }
+  }, [])
+
+  // ── Auto-scroll ────────────────────────────────────────────
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    if (!active.messages.length && !isLoading) el.scrollTo({ top: 0 })
+    else el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  }, [active.messages.length, isLoading, activeId])
+
+  const updateConversation = useCallback((id, fn) => {
+    setConversations((list) =>
+      list
+        .map((c) => (c.id === id ? { ...fn(c), updatedAt: Date.now() } : c))
+        .sort((a, b) => b.updatedAt - a.updatedAt),
+    )
+  }, [])
+
+  // ── Sending ────────────────────────────────────────────────
+  const ask = useCallback(
+    async (question, convId, priorMessages) => {
+      const controller = new AbortController()
+      setPending({ convId, controller })
+      try {
+        const data = await askBackend(question, historyFor(priorMessages), controller.signal)
+        updateConversation(convId, (c) => ({
+          ...c,
+          messages: [
+            ...c.messages,
+            {
+              id: newId(),
+              role: 'bot',
+              content: data.answer,
+              sources: data.sources || [],
+              evaluation: data.evaluation,
+              rewrittenQuery: data.rewritten_query,
+              latency: data.latency_ms,
+            },
+          ],
+        }))
+      } catch (err) {
+        const aborted = err.name === 'AbortError'
+        updateConversation(convId, (c) => ({
+          ...c,
+          messages: [
+            ...c.messages,
+            {
+              id: newId(),
+              role: 'bot',
+              isError: true,
+              content: aborted
+                ? 'Stopped. Ask again whenever you are ready.'
+                : err instanceof TypeError
+                  ? 'I can’t reach the MediBot server. Make sure the backend is running on port 8000.'
+                  : `Sorry, something went wrong: ${err.message}`,
+            },
+          ],
+        }))
+      } finally {
+        setPending(null)
+        composerRef.current?.focus()
+      }
+    },
+    [updateConversation],
+  )
+
+  const send = useCallback(
+    (text) => {
+      const question = text.trim()
+      if (!question || pending) return
+      const prior = active.messages
+      updateConversation(active.id, (c) => ({
+        ...c,
+        title: c.messages.length ? c.title : titleFrom(question),
+        messages: [...c.messages, { id: newId(), role: 'user', content: question }],
+      }))
+      setSidebarOpen(false)
+      ask(question, active.id, prior)
+    },
+    [active, pending, ask, updateConversation],
+  )
+
+  const retry = useCallback(
+    (botIndex) => {
+      if (pending) return
+      const msgs = active.messages
+      const userIndex = msgs.slice(0, botIndex).findLastIndex((m) => m.role === 'user')
+      if (userIndex < 0) return
+      const kept = msgs.slice(0, botIndex)
+      updateConversation(active.id, (c) => ({ ...c, messages: kept }))
+      ask(msgs[userIndex].content, active.id, msgs.slice(0, userIndex))
+    },
+    [active, pending, ask, updateConversation],
+  )
+
+  const rate = useCallback(
+    (msgId, value) =>
+      updateConversation(active.id, (c) => ({
+        ...c,
+        messages: c.messages.map((m) => (m.id === msgId ? { ...m, rating: m.rating === value ? null : value } : m)),
+      })),
+    [active.id, updateConversation],
+  )
+
+  // ── Conversations ──────────────────────────────────────────
+  const startNewChat = () => {
+    if (!active.messages.length) return setSidebarOpen(false)
+    const conv = newConversation()
+    setConversations((list) => [conv, ...list])
+    setActiveId(conv.id)
+    setSidebarOpen(false)
+    setTimeout(() => composerRef.current?.focus(), 0)
   }
 
-  const handleKeyDown = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault()
-      sendMessage()
-    }
+  const deleteConversation = (id) => {
+    if (pending?.convId === id) pending.controller.abort()
+    setConversations((list) => {
+      const rest = list.filter((c) => c.id !== id)
+      const next = rest.length ? rest : [newConversation()]
+      if (id === activeId) setActiveId(next[0].id)
+      return next
+    })
   }
+
+  const lastBotIndex = useMemo(() => active.messages.findLastIndex((m) => m.role === 'bot'), [active.messages])
 
   return (
     <div className="app">
-      {/* Header */}
-      <header className="header">
-        <div className="header-icon">🏥</div>
-        <div className="header-text">
-          <h1>MediBot</h1>
-          <p>AI-Powered Medical Assistant</p>
-        </div>
-      </header>
+      <Sidebar
+        open={sidebarOpen}
+        conversations={conversations}
+        activeId={active.id}
+        health={health}
+        onClose={() => setSidebarOpen(false)}
+        onNew={startNewChat}
+        onSelect={(id) => {
+          setActiveId(id)
+          setSidebarOpen(false)
+        }}
+        onDelete={deleteConversation}
+        onTopic={send}
+        busy={!!pending}
+      />
 
-      {/* Chat Area */}
-      <main className="chat-area">
-        <div className="chat-area-inner">
-          {messages.length === 0 && !isLoading ? (
-            <Welcome onSuggestionClick={sendMessage} />
-          ) : (
-            <>
-              {messages.map((msg, i) => (
-                <Message key={i} message={msg} />
-              ))}
-              {isLoading && <TypingIndicator />}
-            </>
-          )}
-          <div ref={chatEndRef} />
-        </div>
-      </main>
-
-      {/* Input */}
-      <footer className="input-area">
-        <div className="input-wrapper">
-          <textarea
-            ref={inputRef}
-            className="input-field"
-            id="chat-input"
-            placeholder="Ask a medical question..."
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            rows={1}
-            disabled={isLoading}
-          />
-          <button
-            className="send-button"
-            id="send-button"
-            onClick={() => sendMessage()}
-            disabled={isLoading || !input.trim()}
-            title="Send message"
-          >
-            ➤
+      <div className="main">
+        <header className="topbar">
+          <button className="icon-btn only-mobile" onClick={() => setSidebarOpen(true)} aria-label="Open menu">
+            <MenuIcon />
           </button>
-        </div>
-        <p className="input-hint">
-          MediBot uses medical reference material. Always consult a healthcare professional.
-        </p>
-      </footer>
-    </div>
-  )
-}
-
-/* ── Welcome Component ──────────────────────────────────── */
-function Welcome({ onSuggestionClick }) {
-  return (
-    <div className="welcome">
-      <div className="welcome-icon">🩺</div>
-      <h2>Welcome to MediBot</h2>
-      <p>
-        I'm your AI medical assistant powered by medical reference material.
-        Ask me about symptoms, conditions, treatments, and more.
-      </p>
-      <div className="welcome-suggestions">
-        {SUGGESTIONS.map((s, i) => (
+          <div className="topbar-title">
+            <h1>{active.messages.length ? active.title : 'MediBot'}</h1>
+            <span className="topbar-sub">
+              Answers from a curated medical knowledge base · verified by an AI reviewer
+            </span>
+          </div>
           <button
-            key={i}
-            className="suggestion-card"
-            id={`suggestion-${i}`}
-            onClick={() => onSuggestionClick(s.text)}
+            className="icon-btn"
+            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            title="Toggle theme"
           >
-            <span>{s.icon}</span>
-            {s.text}
+            {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
           </button>
-        ))}
-      </div>
-    </div>
-  )
-}
+        </header>
 
-/* ── Message Component ──────────────────────────────────── */
-function Message({ message }) {
-  const [showSources, setShowSources] = useState(false)
-  const isUser = message.role === 'user'
-
-  return (
-    <div className={`message ${isUser ? 'user' : 'bot'}`}>
-      <div className="message-avatar">
-        {isUser ? '👤' : '🤖'}
-      </div>
-      <div className="message-content">
-        <div className={`message-bubble ${message.isError ? 'error-bubble' : ''}`}>
-          {message.content}
-        </div>
-        {!isUser && message.sources?.length > 0 && (
-          <div className="sources">
-            <button
-              className="sources-toggle"
-              onClick={() => setShowSources(!showSources)}
-            >
-              📄 {showSources ? 'Hide' : 'Show'} Sources ({message.sources.length})
-            </button>
-            {showSources && (
-              <div className="sources-list">
-                {message.sources.map((src, i) => (
-                  <div key={i} className="source-item">
-                    <div className="source-label">
-                      Source {i + 1} {src.page != null && `• Page ${src.page + 1}`}
-                    </div>
-                    {src.content}
-                  </div>
+        <main className="chat-area" ref={scrollRef}>
+          <div className="chat-inner">
+            {active.messages.length === 0 && !isLoading ? (
+              <Welcome onAsk={send} offline={health.state === 'offline'} />
+            ) : (
+              <>
+                {active.messages.map((msg, i) => (
+                  <Message
+                    key={msg.id || i}
+                    message={msg}
+                    precededBy={active.messages[i - 1]}
+                    canRetry={msg.role === 'bot' && i === lastBotIndex && !pending}
+                    onRetry={() => retry(i)}
+                    onRate={(v) => rate(msg.id, v)}
+                  />
                 ))}
-              </div>
+                {isLoading && <ThinkingIndicator hasHistory={active.messages.length > 1} />}
+              </>
             )}
           </div>
-        )}
+        </main>
+
+        <Composer
+          ref={composerRef}
+          onSend={send}
+          onStop={() => pending?.controller.abort()}
+          loading={isLoading}
+          disabled={!!pending && !isLoading}
+        />
       </div>
     </div>
   )
 }
-
-/* ── Typing Indicator ───────────────────────────────────── */
-function TypingIndicator() {
-  return (
-    <div className="typing-indicator">
-      <div className="message-avatar">🤖</div>
-      <div className="typing-dots">
-        <span></span>
-        <span></span>
-        <span></span>
-      </div>
-    </div>
-  )
-}
-
-export default App
