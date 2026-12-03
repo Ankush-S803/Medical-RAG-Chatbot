@@ -4,6 +4,7 @@ from langchain_core.documents import Document
 
 from conftest import ScriptedLLM, verdict
 from pipeline import (
+    normalize_citations,
     NO_CONTEXT_ANSWER,
     RAGPipeline,
     build_context,
@@ -152,3 +153,13 @@ def test_timings_are_reported():
     llm = ScriptedLLM(["a"])
     result = run(RAGPipeline(llm, fixed_search([(DOC_A, 0.9)]), ScriptedLLM([verdict(0.9)])), "q")
     assert {"rewrite", "retrieval", "generation", "judge", "total"} <= result.timings_ms.keys()
+
+
+def test_normalize_citations():
+    assert normalize_citations("Metformin【1】【2】 and [ 3 ] but not [link](x)") == "Metformin[1][2] and [3] but not [link](x)"
+
+
+def test_generated_answer_citations_are_normalized():
+    llm = ScriptedLLM(["Metformin is first-line【1】"])
+    result = run(RAGPipeline(llm, fixed_search([(DOC_A, 0.9)]), ScriptedLLM([verdict(0.9)])), "q")
+    assert result.answer == "Metformin is first-line[1]"

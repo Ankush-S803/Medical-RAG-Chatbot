@@ -29,7 +29,8 @@ EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
 # BGE recommends this instruction prefix on *queries* (not on passages).
 BGE_QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
 
-LLM_MODEL = os.getenv("LLM_MODEL", "llama-3.1-8b-instant")
+# Groq retired llama-3.1-8b-instant; gpt-oss-20b is its fast, low-cost successor.
+LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-20b")
 JUDGE_MODEL = os.getenv("JUDGE_MODEL", LLM_MODEL)
 
 # ── Paths ─────────────────────────────────────────────────────────
@@ -43,7 +44,9 @@ CHUNK_OVERLAP = _int("CHUNK_OVERLAP", 50)
 # ── Retrieval ─────────────────────────────────────────────────────
 RETRIEVAL_CANDIDATES = _int("RETRIEVAL_CANDIDATES", 8)  # fetched from FAISS
 RETRIEVAL_TOP_K = _int("RETRIEVAL_TOP_K", 4)  # kept after filtering
-MIN_RETRIEVAL_SCORE = _float("MIN_RETRIEVAL_SCORE", 0.45)  # chunks below are dropped
+# Calibrated on BGE-small over this knowledge base: medical questions score >= 0.62,
+# off-topic ones <= 0.53. Chunks below the cutoff are dropped.
+MIN_RETRIEVAL_SCORE = _float("MIN_RETRIEVAL_SCORE", 0.58)
 MAX_CONTEXT_CHARS = _int("MAX_CONTEXT_CHARS", 2400)  # hard cap on prompt context
 
 # ── Conversation ──────────────────────────────────────────────────
