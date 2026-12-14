@@ -2,6 +2,16 @@
 
 A RAG-based medical Q&A chatbot. It answers questions from a curated medical knowledge base, cites its sources, and has every answer checked by an LLM judge before you see it.
 
+### 🌐 Live demo: **https://medibot-web-r6gn.onrender.com**
+
+| | URL |
+|---|---|
+| Website | https://medibot-web-r6gn.onrender.com |
+| API health check | https://medibot-api-bk2t.onrender.com/health |
+| Interactive API docs | https://medibot-api-bk2t.onrender.com/docs |
+
+> Hosted on Render's free plan: if nobody has used it for 15 minutes, the first question takes about a minute while the server wakes up. After that, answers take 2–3 seconds.
+
 ---
 
 ## 🔄 Pipeline
@@ -90,6 +100,8 @@ npm run dev
 
 **7. Open** http://localhost:5173
 
+These steps run MediBot on your own machine; to use the hosted version, open the [live demo](https://medibot-web-r6gn.onrender.com).
+
 To point the UI at another backend, set `VITE_API_URL` when you build the frontend.
 
 ---
@@ -98,13 +110,22 @@ To point the UI at another backend, set `VITE_API_URL` when you build the fronte
 
 The repo includes a `Dockerfile` for the backend and a `render.yaml` Blueprint for both services. The embedding model and the FAISS index are built into the Docker image, so the backend needs no setup at runtime and fits a 512 MB instance (it uses about 280 MB).
 
-1. On [render.com](https://render.com), choose **New → Blueprint** and select this repository.
-2. When asked for **`GROQ_API_KEY`**, paste your Groq key.
-3. When asked for **`VITE_API_URL`**, enter `https://medibot-api.onrender.com`. If Render gave the API another name, use the URL shown on the **medibot-api** page.
-4. Click **Apply**. The first build takes about 5 minutes.
-5. Open the **medibot-web** URL. The status card should show **Connected**.
+1. On [render.com](https://render.com), choose **New → Blueprint**, select this repository and click **Apply**. This creates two services: **medibot-api** (the backend) and **medibot-web** (the website).
+2. Open **medibot-api → Environment** and add **`GROQ_API_KEY`** with your Groq key (it starts with `gsk_`; no quotes or spaces). Without it the API stops at startup and the deploy shows **Failed**. Save, then **Manual Deploy → Deploy latest commit**.
+3. Copy the API's URL from the top of the **medibot-api** page. Render adds a random suffix, such as `https://medibot-api-bk2t.onrender.com`. Check it by opening `<that URL>/health`, which should show `"status":"ok"`. The bare URL shows `{"detail":"Not Found"}`, which is expected: the API has no home page.
+4. Open **medibot-web → Environment**, add **`VITE_API_URL`** with that URL, save, then **Manual Deploy → Deploy latest commit**. The value is built into the website, so it only takes effect after a redeploy.
+5. Open the **medibot-web** URL. The status card at the bottom left should show **Connected**.
 
-On the free plan the API sleeps after 15 minutes without traffic, so the first question after that takes about a minute to answer while it wakes up. If you change `VITE_API_URL` later, redeploy **medibot-web**, because the value is built into the frontend.
+**Troubleshooting**
+
+| What you see | Cause and fix |
+|---|---|
+| medibot-api deploy **Failed** | `GROQ_API_KEY` is missing or invalid. Fix it in Environment and redeploy. |
+| `{"detail":"Not Found"}` | You opened the API's bare URL. Use the **medibot-web** URL for the website, or `/health` and `/docs` on the API. |
+| Website says **Backend offline** or "can't reach the server" | `VITE_API_URL` is unset or wrong on medibot-web, or the API is waking up. Fix the variable and redeploy medibot-web, or wait a minute. |
+| Answers suddenly fail with "model not found" | Groq retired the model. Set `LLM_MODEL` on medibot-api to a current model from the Groq console. |
+
+The free plan's API sleeps after 15 minutes without traffic (first request about 1 minute). The free Groq tier handles about 3 questions per minute before answers slow down.
 
 ## 🧪 Tests
 
