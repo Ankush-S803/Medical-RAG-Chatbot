@@ -27,7 +27,7 @@ See [docs/FEATURE_EVALUATION.md](docs/FEATURE_EVALUATION.md) for a feature-by-fe
 - **Frontend:** React 19 + Vite, Markdown answers, light/dark themes
 - **Backend:** FastAPI (async) + Uvicorn
 - **LLM:** Groq API (`openai/gpt-oss-20b`), used for generation, query rewriting and judging
-- **Embeddings:** `BAAI/bge-small-en-v1.5`, runs locally
+- **Embeddings:** `BAAI/bge-small-en-v1.5` via fastembed (ONNX, no PyTorch; about 250 MB of RAM)
 - **Vector store:** FAISS
 - **Tests/CI:** pytest (offline, no API key needed) + GitHub Actions
 
@@ -59,6 +59,10 @@ cd Medical-RAG-Chatbot
 ```bash
 pip install -r backend/requirements.txt
 ```
+Or run the backend with Docker, after creating `backend/.env` (step 3):
+```bash
+docker build -t medibot-api . && docker run -p 8000:8000 --env-file backend/.env medibot-api
+```
 
 **3. Add your API key** (free key: https://console.groq.com)
 ```bash
@@ -89,6 +93,18 @@ npm run dev
 To point the UI at another backend, set `VITE_API_URL` when you build the frontend.
 
 ---
+
+## ☁️ Deploy on Render
+
+The repo includes a `Dockerfile` for the backend and a `render.yaml` Blueprint for both services. The embedding model and the FAISS index are built into the Docker image, so the backend needs no setup at runtime and fits a 512 MB instance (it uses about 280 MB).
+
+1. On [render.com](https://render.com), choose **New → Blueprint** and select this repository.
+2. When asked for **`GROQ_API_KEY`**, paste your Groq key.
+3. When asked for **`VITE_API_URL`**, enter `https://medibot-api.onrender.com`. If Render gave the API another name, use the URL shown on the **medibot-api** page.
+4. Click **Apply**. The first build takes about 5 minutes.
+5. Open the **medibot-web** URL. The status card should show **Connected**.
+
+On the free plan the API sleeps after 15 minutes without traffic, so the first question after that takes about a minute to answer while it wakes up. If you change `VITE_API_URL` later, redeploy **medibot-web**, because the value is built into the frontend.
 
 ## 🧪 Tests
 

@@ -4,15 +4,12 @@ verify_ssl = true
 name = "pypi"
 
 [packages]
-langchain-huggingface = "*"
 faiss-cpu = "*"
-pypdf = "*"
-pymupdf = "*"
 langchain-text-splitters = "*"
-"pdfminer.six" = "*"
-sentence-transformers = "*"
+fastembed = "*"
+numpy = "*"
 fastapi = "*"
-uvicorn = "*"
+uvicorn = {extras = ["standard"], version = "*"}
 langchain-groq = "*"
 langchain-core = "*"
 python-dotenv = "*"

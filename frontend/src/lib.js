@@ -1,4 +1,6 @@
-export const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/$/, '')
+const RAW_API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8000').trim().replace(/\/+$/, '')
+// Accept "medibot-api.onrender.com" as well as a full URL.
+export const API_URL = /^https?:\/\//.test(RAW_API_URL) ? RAW_API_URL : `https://${RAW_API_URL}`
 
 const STORAGE_KEY = 'medibot.conversations.v1'
 const THEME_KEY = 'medibot.theme'

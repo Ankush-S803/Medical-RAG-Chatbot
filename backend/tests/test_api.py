@@ -70,3 +70,29 @@ def test_metrics_track_latency_and_grounding(client):
         m = c.get("/metrics").json()
     assert m["requests"] == 2 and m["grounded"] == 1 and m["retried"] == 1
     assert m["latency_ms"]["samples"] == 2 and m["latency_ms"]["p50"] is not None
+
+
+class RateLimitError(Exception):
+    pass
+
+
+class APITimeoutError(Exception):
+    pass
+
+
+@pytest.mark.parametrize("exc,status", [(RateLimitError, 429), (APITimeoutError, 504), (RuntimeError, 502)])
+def test_llm_errors_map_to_clear_statuses(exc, status):
+    import main
+
+    class Failing:
+        async def ainvoke(self, *_a, **_k):
+            raise exc("boom")
+
+    main.app.state.pipeline = RAGPipeline(Failing(), lambda q, k: [(DOC, 0.9)], Failing())
+    main.app.state.index_meta = {}
+    try:
+        with TestClient(main.app) as c:
+            r = c.post("/chat", json={"question": "stroke?"})
+    finally:
+        main.app.state.pipeline = None
+    assert r.status_code == status and "boom" not in r.json()["detail"]

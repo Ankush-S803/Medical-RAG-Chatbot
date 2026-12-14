@@ -22,7 +22,7 @@ def _int(name: str, default: int) -> int:
 
 
 # ── Models ────────────────────────────────────────────────────────
-# BGE-small: 384-dim, ~33M params, stronger retrieval than all-MiniLM-L6-v2
+# BGE-small (run with fastembed/ONNX): 384-dim, ~33M params, stronger retrieval than all-MiniLM-L6-v2
 # at the same size. Embeddings are L2-normalised so FAISS relevance scores
 # behave like cosine similarity (0..1).
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
@@ -30,6 +30,9 @@ EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
 BGE_QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
 
 # Groq retired llama-3.1-8b-instant; gpt-oss-20b is its fast, low-cost successor.
+# Where the ONNX embedding model is cached (baked into the Docker image).
+MODEL_CACHE_DIR = os.getenv("MODEL_CACHE_DIR", os.path.join(PROJECT_DIR, ".models"))
+
 LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-20b")
 JUDGE_MODEL = os.getenv("JUDGE_MODEL", LLM_MODEL)
 

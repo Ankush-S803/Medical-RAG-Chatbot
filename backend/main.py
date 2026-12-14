@@ -35,8 +35,8 @@ def build_pipeline() -> tuple[RAGPipeline, dict]:
     db, meta = load_index(config.DB_FAISS_PATH, embeddings)
     print(f"Index ready: {meta.get('chunks', '?')} chunks")
 
-    llm = ChatGroq(model=config.LLM_MODEL, temperature=0.2, api_key=api_key, max_retries=2)
-    judge = ChatGroq(model=config.JUDGE_MODEL, temperature=0.0, api_key=api_key, max_retries=2)
+    llm = ChatGroq(model=config.LLM_MODEL, temperature=0.2, api_key=api_key, max_retries=2, timeout=45)
+    judge = ChatGroq(model=config.JUDGE_MODEL, temperature=0.0, api_key=api_key, max_retries=2, timeout=45)
     return RAGPipeline(llm=llm, search=make_search_fn(db), judge_llm=judge), meta
 
 
@@ -123,6 +123,17 @@ def to_response(result: PipelineResult) -> ChatResponse:
     )
 
 
+def llm_error(exc: Exception) -> HTTPException:
+    name = type(exc).__name__
+    if "RateLimit" in name:
+        return HTTPException(429, "MediBot is receiving too many questions right now. Please wait a minute and try again.")
+    if "Timeout" in name:
+        return HTTPException(504, "The language model took too long to answer. Please try again.")
+    if "Authentication" in name or "PermissionDenied" in name:
+        return HTTPException(502, "The server's Groq API key is missing or invalid.")
+    return HTTPException(502, f"The language model request failed ({name}). Please try again.")
+
+
 # ── Routes ────────────────────────────────────────────────────────
 @app.get("/health")
 def health_check(request: Request):
@@ -166,7 +177,7 @@ async def chat(body: ChatRequest, request: Request):
         result = await request.app.state.pipeline.run(question, history)
     except Exception as exc:  # surface a clean message to the UI, keep details in the log
         log.exception("chat failed")
-        raise HTTPException(status_code=502, detail=f"The language model request failed: {type(exc).__name__}")
+        raise llm_error(exc)
 
     state = request.app.state
     state.latencies.append((time.perf_counter() - t0) * 1000)
@@ -181,4 +192,4 @@ async def chat(body: ChatRequest, request: Request):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("main:app", host="0.0.0.0", port=8000)
+    uvicorn.run("main:app", host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
