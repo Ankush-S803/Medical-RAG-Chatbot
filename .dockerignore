@@ -1,0 +1,13 @@
+.git
+.github
+frontend
+docs
+**/__pycache__
+**/.pytest_cache
+.venv
+vectorstore
+.models
+.env
+backend/.env
+backend/tests
+*.pdf

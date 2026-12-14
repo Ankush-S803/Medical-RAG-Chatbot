@@ -1,0 +1,33 @@
+# Render Blueprint: New > Blueprint > pick this repo.
+services:
+  - type: web
+    name: medibot-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free            # 512 MB is enough (~250 MB used). Free instances sleep after 15 min idle.
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false       # Render asks you for the value; it is never stored in git.
+      - key: CORS_ORIGINS
+        value: "*"
+
+  - type: web
+    name: medibot-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    autoDeploy: true
+    envVars:
+      - key: VITE_API_URL
+        sync: false       # Paste the medibot-api URL, e.g. https://medibot-api.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: DENY

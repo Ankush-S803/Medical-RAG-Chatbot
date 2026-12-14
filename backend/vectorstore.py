@@ -13,15 +13,34 @@ import config
 META_FILE = "medibot_index.json"
 
 
-def get_embedding_model(model_name: str = config.EMBEDDING_MODEL) -> Embeddings:
-    from langchain_huggingface import HuggingFaceEmbeddings
+class FastEmbedBGE(Embeddings):
+    """BGE via fastembed (ONNX Runtime): the same model as sentence-transformers,
+    without PyTorch. ~220 MB of RAM instead of ~950 MB, so it fits a 512 MB
+    instance (Render Free/Starter)."""
 
-    return HuggingFaceEmbeddings(
-        model_name=model_name,
-        model_kwargs={"device": "cpu"},
-        # Unit-length vectors: squared L2 distance maps exactly to cosine similarity.
-        encode_kwargs={"normalize_embeddings": True},
-    )
+    def __init__(self, model_name: str, cache_dir: str | None = None) -> None:
+        from fastembed import TextEmbedding
+
+        self._model = TextEmbedding(model_name, cache_dir=cache_dir)
+
+    @staticmethod
+    def _unit(vec) -> list[float]:
+        import numpy as np
+
+        v = np.asarray(vec, dtype="float32")
+        n = float(np.linalg.norm(v)) or 1.0
+        return (v / n).tolist()
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [self._unit(v) for v in self._model.embed(list(texts), batch_size=32)]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._unit(next(iter(self._model.embed([text]))))
+
+
+def get_embedding_model(model_name: str = config.EMBEDDING_MODEL) -> Embeddings:
+    # Unit-length vectors: squared L2 distance maps exactly to cosine similarity.
+    return FastEmbedBGE(model_name, cache_dir=config.MODEL_CACHE_DIR)
 
 
 def query_text(query: str, model_name: str = config.EMBEDDING_MODEL) -> str:

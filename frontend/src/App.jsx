@@ -77,6 +77,12 @@ export default function App() {
   const ask = useCallback(
     async (question, convId, priorMessages) => {
       const controller = new AbortController()
+      let timedOut = false
+      // A sleeping free Render instance can take ~1 minute to wake up.
+      const timer = setTimeout(() => {
+        timedOut = true
+        controller.abort()
+      }, 120000)
       setPending({ convId, controller })
       try {
         const data = await askBackend(question, historyFor(priorMessages), controller.signal)
@@ -105,15 +111,18 @@ export default function App() {
               id: newId(),
               role: 'bot',
               isError: true,
-              content: aborted
+              content: timedOut
+                ? 'The server took too long to respond. If it was asleep, it should be awake now, so please try again.'
+                : aborted
                 ? 'Stopped. Ask again whenever you are ready.'
                 : err instanceof TypeError
-                  ? 'I can’t reach the MediBot server. Make sure the backend is running on port 8000.'
+                  ? 'I can’t reach the MediBot server. It may be starting up; please try again in a moment.'
                   : `Sorry, something went wrong: ${err.message}`,
             },
           ],
         }))
       } finally {
+        clearTimeout(timer)
         setPending(null)
         composerRef.current?.focus()
       }
